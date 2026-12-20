@@ -378,7 +378,6 @@ button.tree-toggle:hover { color: var(--text-dim); }
 .tag-name  { color: var(--text-dim); font-weight: 600; transition: color var(--t-base); }
 .tag-id    { color: var(--accent); margin-left: 2px; }
 .tag-class { color: var(--text-faint); margin-left: 2px; }
-.tree-children-collapsed { display: none; }
 
 /* ============================================================
    PANEL DE PREVIEW
@@ -454,6 +453,11 @@ button.tree-toggle:hover { color: var(--text-dim); }
   gap: 5px;
 }
 .hint svg { flex-shrink: 0; }
+/* Con el panel estrecho el texto de ayuda se recorta en vez de desbordar la barra. */
+.hint { min-width: 0; overflow: hidden; }
+.hint-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-toolbar > * { flex-shrink: 0; }
+.preview-toolbar > .hint { flex-shrink: 1; }
 
 /* Canvas / viewport */
 .preview-viewport {
@@ -861,4 +865,92 @@ dialog.modal-overlay::backdrop {
   .tree-panel, .inspector-panel { width: 100%; max-height: 250px; }
   .preview-panel { min-height: 320px; }
   .brand-sub { display: none; }
+}
+
+/* ============================================================
+   MENÚ "ANIMAR FLECHAS"
+   ============================================================ */
+.menu-wrap { position: relative; }
+.btn-ghost--active { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+.menu-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  width: 260px;
+  padding: var(--sp-3);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.menu-apply { width: 100%; justify-content: center; }
+
+/* Opciones de animación (menú e inspector) */
+.anim-options { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.anim-options-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+.anim-options-hint { font-size: 11px; color: var(--text-faint); line-height: 1.4; }
+select.attr-value-input { cursor: pointer; }
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.check-row input { accent-color: var(--accent); margin: 0; }
+.check-row--off { opacity: .55; cursor: default; }
+.check-hint { color: var(--text-faint); font-size: 11px; }
+.anim-advanced { margin-top: var(--sp-3); }
+.anim-advanced summary {
+  font-size: 11px;
+  color: var(--text-faint);
+  cursor: pointer;
+  margin-bottom: var(--sp-2);
+}
+.anim-advanced summary:hover { color: var(--text-dim); }
+
+/* Botones solo con ícono (deshacer / rehacer) */
+.btn-icon { width: 30px; padding: 0; justify-content: center; }
+
+/* Exportación */
+.gif-field--wide { margin-bottom: var(--sp-3); }
+.gif-modal-box .check-row { margin: var(--sp-1) 0 var(--sp-2); }
+
+/* ============================================================
+   REPRODUCCIÓN
+   ============================================================ */
+.playback-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-4);
+  height: 38px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  flex-shrink: 0;
+}
+.playback-btn {
+  height: 26px;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.playback-range { flex: 1; min-width: 80px; accent-color: var(--accent); cursor: pointer; }
+.playback-time { font-family: var(--mono); font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.playback-warn {
+  font-size: 10.5px;
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
 }

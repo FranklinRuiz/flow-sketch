@@ -15,20 +15,22 @@ function BrandIcon(): React.ReactElement {
 }
 
 export default function TopBar(): React.ReactElement {
-  const { loadSVGString, downloadSVG, showConfirm, DEFAULT_SVG, openGifModal } = useEditor()
+  const {
+    loadSVGString, downloadSVG, showConfirm, resetToDefault, openExportModal, undo, redo, canUndo, canRedo,
+  } = useEditor()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
     const file = e.target.files?.[0]
     if (!file) return
-    void file.text().then(text => loadSVGString(text))
+    void file.text().then(text => loadSVGString(text, file.name))
     e.target.value = ''
   }
 
   const handleReset = (): void => {
     showConfirm(
       '¿Descartar el SVG actual y volver al ejemplo por defecto?',
-      () => loadSVGString(DEFAULT_SVG),
+      resetToDefault,
     )
   }
 
@@ -37,8 +39,8 @@ export default function TopBar(): React.ReactElement {
       <div className="brand">
         <BrandIcon />
         <div className="brand-text">
-          <span className="brand-title">Editor SVG</span>
-          <span className="brand-sub">seleccionar · editar · exportar</span>
+          <span className="brand-title">flow-sketch</span>
+          <span className="brand-sub">anima las flechas de tus diagramas</span>
         </div>
       </div>
 
@@ -67,12 +69,25 @@ export default function TopBar(): React.ReactElement {
           Nuevo
         </button>
         <div className="topbar-sep" />
-        <button className="btn btn-ghost" onClick={openGifModal}>
+        <button className="btn btn-ghost btn-icon" onClick={undo} disabled={!canUndo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer">
+          <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
+            <path d="M4.5 3.5 2 6l2.5 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+            <path d="M2.5 6h6a3 3 0 0 1 0 6H7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
+          </svg>
+        </button>
+        <button className="btn btn-ghost btn-icon" onClick={redo} disabled={!canRedo} title="Rehacer (Ctrl+Y)" aria-label="Rehacer">
+          <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
+            <path d="M9.5 3.5 12 6 9.5 8.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+            <path d="M11.5 6h-6a3 3 0 0 0 0 6H7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
+          </svg>
+        </button>
+        <div className="topbar-sep" />
+        <button className="btn btn-ghost" onClick={openExportModal}>
           <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
             <rect x="1.5" y="3.5" width="11" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.3"/>
             <path d="M3.7 6v2M3.7 6h1.1a.7.7 0 0 1 0 1.4H3.9M6.3 8V6h1.3M6.3 7.1h1M9 6v2M9 6h1.3" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
-          Exportar GIF
+          Exportar animación
         </button>
         <button className="btn btn-primary" onClick={downloadSVG}>
           <svg width="13" height="13" viewBox="0 0 14 14" fill="none">

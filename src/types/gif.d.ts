@@ -7,7 +7,8 @@ declare module 'gif.js' {
     quality?: number
     width?: number | null
     height?: number | null
-    transparent?: string | null
+    /** Color que se vuelve transparente, como número hexadecimal (0x00ff00). */
+    transparent?: number | null
     debug?: boolean
     dither?: boolean | string
   }

@@ -4,21 +4,30 @@ import React, {
   useRef,
   useState,
   useCallback,
+  useEffect,
   useMemo,
   type ReactNode, useReducer,
 } from 'react'
 import { DEFAULT_SVG, parseSVGString, serializeSVG, naturalSize, SVG_NS } from '../utils/svgUtils.ts'
+import {
+  setDashAnimation,
+  clearLineAnimation,
+  animateLine,
+  animateAllArrows as animateAllArrowsIn,
+  removeAllDashAnimations,
+  type AnimOptions,
+} from '../utils/arrowUtils.ts'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-export interface HighlightStyle {
+interface HighlightStyle {
   left:   number
   top:    number
   width:  number
   height: number
 }
 
-export interface ModalState {
+interface ModalState {
   type:    'alert' | 'confirm'
   message: string
   onYes?:  () => void
@@ -38,8 +47,11 @@ export interface EditorContextType {
   closeModal:           () => void
   showAlert:            (msg: string) => void
   showConfirm:          (msg: string, onYes: () => void) => void
-  loadSVGString:        (text: string) => void
-  mountSVG:             (svgEl: Element) => void
+  /** Nombre del archivo sin extensión, para las descargas. */
+  fileBaseName:         string
+  loadSVGString:        (text: string, fileName?: string) => boolean
+  loadInitial:          () => void
+  resetToDefault:       () => void
   selectNode:           (node: Element) => void
   clearSelection:       () => void
   updateHighlight:      (node: Element) => void
@@ -53,12 +65,32 @@ export interface EditorContextType {
   zoomOut:              () => void
   fitZoom:              () => void
   addDashAnimation:     (from: string, to: string, dur: string) => void
+  animateSelected:      (opts: AnimOptions) => boolean
   removeDashAnimation:  () => void
-  gifModalOpen:         boolean
-  openGifModal:         () => void
-  closeGifModal:        () => void
-  DEFAULT_SVG:          string
-  serializeSVG:         (node: Node) => string
+  animateAllArrows:     (opts: AnimOptions) => number
+  removeAllAnimations:  () => void
+  undo:                 () => void
+  redo:                 () => void
+  canUndo:              boolean
+  canRedo:              boolean
+  exportModalOpen:      boolean
+  openExportModal:      () => void
+  closeExportModal:     () => void
+}
+
+// ─── Constantes ──────────────────────────────────────────────────────────────
+
+const STORAGE_KEY   = 'flow-sketch:documento'
+const HISTORY_LIMIT = 50
+const DEFAULT_NAME  = 'diagrama'
+
+function baseName(fileName: string): string {
+  return fileName.replace(/\.svg$/i, '').trim() || DEFAULT_NAME
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
 }
 
 // ─── Context ─────────────────────────────────────────────────────────────────
@@ -81,6 +113,8 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
   const currentRootRef      = useRef<Element | null>(null)
   const currentSelectionRef = useRef<Element | null>(null)
   const zoomRef             = useRef<number>(1)
+  const pastRef             = useRef<string[]>([])
+  const futureRef           = useRef<string[]>([])
 
   const [zoomDisplay,   setZoomDisplay]   = useState('100%')
   const [highlightStyle, setHighlightStyle] = useState<HighlightStyle | null>(null)
@@ -88,7 +122,9 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
   const [modal,         setModal]         = useState<ModalState | null>(null)
   const [treeVersion,      setTreeVersion]      = useState(0)
   const [selectionVersion, setSelectionVersion] = useState(0)
-  const [gifModalOpen,     setGifModalOpen]     = useState(false)
+  const [exportModalOpen,  setExportModalOpen]  = useState(false)
+  const [fileBaseName,     setFileBaseName]     = useState(DEFAULT_NAME)
+  const [historyVersion,   setHistoryVersion]   = useState(0)
 
   // ── Modal ──────────────────────────────────────────────────────────────────
   const showAlert   = useCallback((msg: string) => setModal({ type: 'alert',   message: msg }), [])
@@ -170,7 +206,7 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
   }, [])
 
   // ── Montaje SVG ────────────────────────────────────────────────────────────
-  const mountSVG = useCallback((svgEl: Element) => {
+  const mountSVG = useCallback((svgEl: Element, keepZoom = false) => {
     const host = svgHostRef.current
     if (!host) return
     host.innerHTML = ''
@@ -181,78 +217,189 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     setSelectedNode(null)
     setHighlightStyle(null)
     setTreeVersion(v => v + 1)
-    requestAnimationFrame(fitZoom)
-  }, [fitZoom])
+    requestAnimationFrame(keepZoom ? applyZoom : fitZoom)
+  }, [fitZoom, applyZoom])
 
-  const loadSVGString = useCallback((text: string) => {
+  // ── Historial (deshacer / rehacer) ─────────────────────────────────────────
+  // Se guarda el SVG serializado antes de cada cambio. Es simple y alcanza
+  // para diagramas de cientos de KB con un límite de 50 pasos.
+  const resetHistory = useCallback(() => {
+    pastRef.current = []
+    futureRef.current = []
+    setHistoryVersion(v => v + 1)
+  }, [])
+
+  const checkpoint = useCallback(() => {
+    const root = currentRootRef.current
+    if (!root) return
+    pastRef.current.push(serializeSVG(root))
+    if (pastRef.current.length > HISTORY_LIMIT) pastRef.current.shift()
+    futureRef.current = []
+    setHistoryVersion(v => v + 1)
+  }, [])
+
+  const restoreSnapshot = useCallback((text: string) => {
     const result = parseSVGString(text)
-    if (!result.ok) { showAlert(result.error); return }
+    if (result.ok) mountSVG(result.root, true)
+  }, [mountSVG])
+
+  const undo = useCallback(() => {
+    const root = currentRootRef.current
+    const prev = pastRef.current.pop()
+    if (!root || prev === undefined) return
+    futureRef.current.push(serializeSVG(root))
+    restoreSnapshot(prev)
+    setHistoryVersion(v => v + 1)
+  }, [restoreSnapshot])
+
+  const redo = useCallback(() => {
+    const root = currentRootRef.current
+    const next = futureRef.current.pop()
+    if (!root || next === undefined) return
+    pastRef.current.push(serializeSVG(root))
+    restoreSnapshot(next)
+    setHistoryVersion(v => v + 1)
+  }, [restoreSnapshot])
+
+  // ── Carga ──────────────────────────────────────────────────────────────────
+  const loadSVGString = useCallback((text: string, fileName?: string): boolean => {
+    const result = parseSVGString(text)
+    if (!result.ok) { showAlert(result.error); return false }
+    setFileBaseName(baseName(fileName ?? DEFAULT_NAME))
+    resetHistory()
     mountSVG(result.root)
-  }, [mountSVG, showAlert])
+    return true
+  }, [mountSVG, showAlert, resetHistory])
+
+  const resetToDefault = useCallback(() => { loadSVGString(DEFAULT_SVG) }, [loadSVGString])
+
+  /** Al abrir la app: el último documento guardado o, si no hay, el ejemplo. */
+  const loadInitial = useCallback(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as { name?: string; svg?: string } | null
+      if (saved?.svg && parseSVGString(saved.svg).ok) {
+        loadSVGString(saved.svg, saved.name)
+        return
+      }
+    } catch { /* almacenamiento no disponible o dañado: se usa el ejemplo */ }
+    loadSVGString(DEFAULT_SVG)
+  }, [loadSVGString])
+
+  // ── Guardado automático ────────────────────────────────────────────────────
+  useEffect(() => {
+    if (treeVersion === 0) return
+    const id = setTimeout(() => {
+      const root = currentRootRef.current
+      if (!root) return
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: fileBaseName, svg: serializeSVG(root) }))
+      } catch { /* sin espacio o sin permiso: se sigue sin guardar */ }
+    }, 400)
+    return () => clearTimeout(id)
+  }, [treeVersion, fileBaseName])
 
   // ── Edición de atributos ───────────────────────────────────────────────────
-  const setAttrOnSelected = useCallback((name: string, value: string) => {
-    const node = currentSelectionRef.current
-    if (!node) return
-    node.setAttribute(name, value)
+  const afterEdit = useCallback((node: Element) => {
     refreshTree()
     updateHighlight(node)
     rerender()
-  }, [refreshTree, updateHighlight, rerender])
+  }, [refreshTree, updateHighlight])
+
+  const setAttrOnSelected = useCallback((name: string, value: string) => {
+    const node = currentSelectionRef.current
+    if (!node) return
+    checkpoint()
+    node.setAttribute(name, value)
+    afterEdit(node)
+  }, [checkpoint, afterEdit])
 
   const removeAttrFromSelected = useCallback((name: string) => {
     const node = currentSelectionRef.current
     if (!node) return
+    checkpoint()
     node.removeAttribute(name)
-    refreshTree()
-    updateHighlight(node)
-    rerender()
-  }, [refreshTree, updateHighlight, rerender])
+    afterEdit(node)
+  }, [checkpoint, afterEdit])
 
   const addAttrToSelected = useCallback((name: string, value: string): boolean => {
     const node = currentSelectionRef.current
     if (!node) return false
+    checkpoint()
     try {
       node.setAttribute(name, value)
     } catch {
+      pastRef.current.pop()
       showAlert('Nombre de atributo inválido.')
       return false
     }
-    refreshTree()
-    updateHighlight(node)
-    rerender()
+    afterEdit(node)
     return true
-  }, [refreshTree, updateHighlight, rerender, showAlert])
+  }, [checkpoint, afterEdit, showAlert])
 
-  // ── Animación de marcha ────────────────────────────────────────────────────
+  // ── Animaciones ────────────────────────────────────────────────────────────
+  /** Reinicia el reloj del SVG: una animación recién aplicada (p. ej. una secuencia) se ve desde el principio. */
+  const restartClock = useCallback(() => {
+    const root = currentRootRef.current as SVGSVGElement | null
+    if (root && typeof root.setCurrentTime === 'function') root.setCurrentTime(0)
+  }, [])
+
   const addDashAnimation = useCallback((from: string, to: string, dur: string) => {
     const node = currentSelectionRef.current
     if (!node) return
-    const existing = Array.from(node.children).find(
-      ch => ch.tagName === 'animate' && ch.getAttribute('attributeName') === 'stroke-dashoffset'
-    )
-    existing?.remove()
-    const animate = document.createElementNS(SVG_NS, 'animate')
-    animate.setAttribute('attributeName', 'stroke-dashoffset')
-    animate.setAttribute('from',        from)
-    animate.setAttribute('to',          to)
-    animate.setAttribute('dur',         dur)
-    animate.setAttribute('repeatCount', 'indefinite')
-    node.appendChild(animate)
-    refreshTree()
-    rerender()
-  }, [refreshTree, rerender])
+    checkpoint()
+    setDashAnimation(node, from, to, dur)
+    afterEdit(node)
+  }, [checkpoint, afterEdit])
+
+  const animateSelected = useCallback((opts: AnimOptions): boolean => {
+    const node = currentSelectionRef.current
+    if (!node) return false
+    checkpoint()
+    const ok = animateLine(node, opts)
+    if (!ok) {
+      pastRef.current.pop()
+      showAlert('No se pudo medir esta línea para el estilo elegido.')
+      return false
+    }
+    restartClock()
+    afterEdit(node)
+    return true
+  }, [checkpoint, afterEdit, showAlert, restartClock])
 
   const removeDashAnimation = useCallback(() => {
     const node = currentSelectionRef.current
     if (!node) return
-    const existing = Array.from(node.children).find(
-      ch => ch.tagName === 'animate' && ch.getAttribute('attributeName') === 'stroke-dashoffset'
-    )
-    existing?.remove()
+    checkpoint()
+    clearLineAnimation(node)
+    afterEdit(node)
+  }, [checkpoint, afterEdit])
+
+  const animateAllArrows = useCallback((opts: AnimOptions): number => {
+    const root = currentRootRef.current
+    if (!root) return 0
+    checkpoint()
+    const count = animateAllArrowsIn(root, opts)
+    if (count === 0) {
+      pastRef.current.pop()
+      showAlert('No se encontraron flechas. Se buscan flechas con punta exportadas por Excalidraw y trazos con marker-start / marker-end.')
+      return 0
+    }
+    restartClock()
     refreshTree()
     rerender()
-  }, [refreshTree, rerender])
+    return count
+  }, [checkpoint, refreshTree, showAlert, restartClock])
+
+  const removeAllAnimations = useCallback(() => {
+    const root = currentRootRef.current
+    if (!root) return
+    showConfirm('¿Quitar todas las animaciones de flechas del dibujo?', () => {
+      checkpoint()
+      removeAllDashAnimations(root)
+      refreshTree()
+      rerender()
+    })
+  }, [checkpoint, refreshTree, showConfirm])
 
   // ── Aplicar XML raw ───────────────────────────────────────────────────────
   const applyRawXML = useCallback((text: string): { error: string | null } => {
@@ -261,10 +408,11 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     if (!node) return { error: null }
     try {
       const wrapped = `<svg xmlns="${SVG_NS}" xmlns:xlink="http://www.w3.org/1999/xlink">${text}</svg>`
-      const doc     = new DOMParser().parseFromString(wrapped, 'image/svg+xml')
-      if (doc.querySelector('parsererror')) throw new Error('XML mal formado. Revisá que todas las etiquetas estén bien cerradas.')
-      const children = Array.from(doc.documentElement.children)
+      const parsed  = parseSVGString(wrapped)
+      if (!parsed.ok) throw new Error('XML mal formado. Revisá que todas las etiquetas estén bien cerradas.')
+      const children = Array.from(parsed.root.children)
       if (children.length !== 1) throw new Error('Debe haber exactamente un elemento en el XML.')
+      checkpoint()
       const imported = document.importNode(children[0], true) as Element
       if (node === root) {
         root.replaceWith(imported)
@@ -279,7 +427,7 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     } catch (e) {
       return { error: (e as Error).message }
     }
-  }, [selectNode, applyZoom])
+  }, [selectNode, applyZoom, checkpoint])
 
   // ── Eliminar nodo ─────────────────────────────────────────────────────────
   const deleteSelected = useCallback(() => {
@@ -288,13 +436,14 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     if (!node) return
     if (node === root) { showAlert('No se puede eliminar el elemento raíz <svg>.'); return }
     showConfirm('¿Eliminar este elemento y todo su contenido?', () => {
+      checkpoint()
       node.remove()
       currentSelectionRef.current = null
       setSelectedNode(null)
       setHighlightStyle(null)
       setTreeVersion(v => v + 1)
     })
-  }, [showAlert, showConfirm])
+  }, [showAlert, showConfirm, checkpoint])
 
   // ── Descargar ─────────────────────────────────────────────────────────────
   const downloadSVG = useCallback(() => {
@@ -306,16 +455,56 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     const url  = URL.createObjectURL(blob)
     const a    = document.createElement('a')
     a.href     = url
-    a.download = 'editado.svg'
+    a.download = `${fileBaseName}-animado.svg`
     document.body.appendChild(a)
     a.click()
     a.remove()
     URL.revokeObjectURL(url)
-  }, [])
+  }, [fileBaseName])
 
-  // ── Exportación GIF ────────────────────────────────────────────────────────
-  const openGifModal  = useCallback(() => setGifModalOpen(true),  [])
-  const closeGifModal = useCallback(() => setGifModalOpen(false), [])
+  // ── Exportación de animación ───────────────────────────────────────────────
+  const openExportModal  = useCallback(() => setExportModalOpen(true),  [])
+  const closeExportModal = useCallback(() => setExportModalOpen(false), [])
+
+  // ── Atajos de teclado ──────────────────────────────────────────────────────
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (isTyping(e.target) || document.querySelector('dialog[open]')) return
+      const mod = e.ctrlKey || e.metaKey
+      const key = e.key.toLowerCase()
+      if (mod && key === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
+      else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) { e.preventDefault(); redo() }
+      else if (!mod && (e.key === 'Delete' || e.key === 'Backspace') && currentSelectionRef.current) {
+        e.preventDefault()
+        deleteSelected()
+      } else if (e.key === 'Escape' && currentSelectionRef.current) clearSelection()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [undo, redo, deleteSelected, clearSelection])
+
+  // ── Pegar un SVG (Ctrl+V), p. ej. "Copiar como SVG" de Excalidraw ─────────
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent): void => {
+      if (isTyping(e.target) || document.querySelector('dialog[open]') || !e.clipboardData) return
+      const file = Array.from(e.clipboardData.files).find(f => f.type === 'image/svg+xml' || f.name.endsWith('.svg'))
+      if (file) {
+        e.preventDefault()
+        void file.text().then(text => loadSVGString(text, file.name))
+        return
+      }
+      const text = e.clipboardData.getData('image/svg+xml') || e.clipboardData.getData('text/plain')
+      if (/<svg[\s>]/i.test(text)) {
+        e.preventDefault()
+        loadSVGString(text.slice(text.search(/<(\?xml|svg)/i)), 'pegado')
+      }
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [loadSVGString])
+
+  const canUndo = historyVersion >= 0 && pastRef.current.length > 0
+  const canRedo = historyVersion >= 0 && futureRef.current.length > 0
 
   // ── Valor del contexto — memoizado para evitar re-renders innecesarios ────
   const value = useMemo<EditorContextType>(() => ({
@@ -332,8 +521,10 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     closeModal,
     showAlert,
     showConfirm,
+    fileBaseName,
     loadSVGString,
-    mountSVG,
+    loadInitial,
+    resetToDefault,
     selectNode,
     clearSelection,
     updateHighlight,
@@ -347,19 +538,25 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     zoomOut,
     fitZoom,
     addDashAnimation,
+    animateSelected,
     removeDashAnimation,
-    gifModalOpen,
-    openGifModal,
-    closeGifModal,
-    DEFAULT_SVG,
-    serializeSVG,
+    animateAllArrows,
+    removeAllAnimations,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+    exportModalOpen,
+    openExportModal,
+    closeExportModal,
   }), [
     selectedNode, zoomDisplay, highlightStyle, treeVersion, selectionVersion, modal,
-    closeModal, showAlert, showConfirm, loadSVGString, mountSVG,
+    closeModal, showAlert, showConfirm, fileBaseName, loadSVGString, loadInitial, resetToDefault,
     selectNode, clearSelection, updateHighlight, setAttrOnSelected, removeAttrFromSelected,
     addAttrToSelected, applyRawXML, deleteSelected, downloadSVG,
-    zoomIn, zoomOut, fitZoom, addDashAnimation, removeDashAnimation,
-    gifModalOpen, openGifModal, closeGifModal,
+    zoomIn, zoomOut, fitZoom, addDashAnimation, animateSelected, removeDashAnimation,
+    animateAllArrows, removeAllAnimations, undo, redo, canUndo, canRedo,
+    exportModalOpen, openExportModal, closeExportModal,
   ])
 
   return <EditorContext.Provider value={value}>{children}</EditorContext.Provider>

@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useMemo, useId } from 'react'
 import { useEditor } from '../context/EditorContext.tsx'
 import { serializeSVG } from '../utils/svgUtils.ts'
+import {
+  findDashAnimation, dashCycleLength, hasLineAnimation, isStrokedOpenLine, readAnimOptions,
+  DEFAULT_DASH_DUR, DEFAULT_ANIM_OPTIONS, STYLE_LABELS, SPEED_LABELS, type AnimOptions,
+} from '../utils/arrowUtils.ts'
+import AnimOptionsFields from './AnimOptionsFields.tsx'
 
 // ─── AttrRow ─────────────────────────────────────────────────────────────────
 
@@ -138,74 +143,73 @@ function RawXMLEditor({ node }: { readonly node: Element }): React.ReactElement 
 // ─── AnimationSection ────────────────────────────────────────────────────────
 
 function AnimationSection({ node }: { readonly node: Element }): React.ReactElement | null {
-  const { addDashAnimation, removeDashAnimation } = useEditor()
+  const { addDashAnimation, animateSelected, removeDashAnimation } = useEditor()
   const fromId = useId()
   const toId   = useId()
   const durId  = useId()
 
-  const hasDashArray = !!node.getAttribute('stroke-dasharray')
+  const animatable = isStrokedOpenLine(node) || !!node.getAttribute('stroke-dasharray')
+  const animated   = hasLineAnimation(node)
+  const current    = readAnimOptions(node)
+  const existing   = useMemo(() => findDashAnimation(node), [node])
 
-  const existing = useMemo(() =>
-    Array.from(node.children).find(
-      ch => ch.tagName === 'animate' && ch.getAttribute('attributeName') === 'stroke-dashoffset'
-    ) ?? null,
-    [node],
-  )
+  const [opts, setOpts] = useState<AnimOptions>(current ?? DEFAULT_ANIM_OPTIONS)
 
   const defaultTo = useMemo((): string => {
-    const da  = node.getAttribute('stroke-dasharray') ?? ''
-    const sum = da.trim().split(/[\s,]+/).map(Number).filter(n => !Number.isNaN(n) && n > 0).reduce((a, b) => a + b, 0)
-    return sum > 0 ? String(-sum) : '-17'
+    const cycle = dashCycleLength(node.getAttribute('stroke-dasharray') ?? '')
+    return cycle > 0 ? String(-cycle) : '-14'
   }, [node])
 
   const [from, setFrom] = useState('0')
   const [to,   setTo]   = useState(defaultTo)
-  const [dur,  setDur]  = useState('0.6s')
+  const [dur,  setDur]  = useState(DEFAULT_DASH_DUR)
 
   useEffect(() => {
-    if (existing) {
-      setFrom(existing.getAttribute('from') ?? '0')
-      setTo(existing.getAttribute('to')     ?? defaultTo)
-      setDur(existing.getAttribute('dur')   ?? '0.6s')
-    } else {
-      setFrom('0')
-      setTo(defaultTo)
-      setDur('0.6s')
-    }
+    const manual = existing && !existing.hasAttribute('values')
+    setFrom(manual ? existing.getAttribute('from') ?? '0' : '0')
+    setTo(manual ? existing.getAttribute('to') ?? defaultTo : defaultTo)
+    setDur(manual ? existing.getAttribute('dur') ?? DEFAULT_DASH_DUR : DEFAULT_DASH_DUR)
   }, [existing, defaultTo])
 
-  if (!hasDashArray) return null
+  if (!animatable && !animated) return null
+
+  const status = !animated
+    ? '○ sin animación'
+    : `● ${current ? `${STYLE_LABELS[current.style].toLowerCase()} · ${SPEED_LABELS[current.speed].toLowerCase()}` : 'animando'}`
 
   return (
     <div className="section">
-      <div className="section-title">Animación de marcha</div>
+      <div className="section-title">Animación</div>
       <div className="anim-status-row">
-        <span className={`anim-badge ${existing ? 'anim-badge--on' : ''}`}>
-          {existing ? '● animando' : '○ sin animación'}
-        </span>
+        <span className={`anim-badge ${animated ? 'anim-badge--on' : ''}`}>{status}</span>
       </div>
-      <div className="anim-fields">
-        <div className="anim-field">
-          <label htmlFor={fromId}>from</label>
-          <input id={fromId} className="attr-value-input" value={from} onChange={e => setFrom(e.target.value)} />
-        </div>
-        <div className="anim-field">
-          <label htmlFor={toId}>to</label>
-          <input id={toId} className="attr-value-input" value={to} onChange={e => setTo(e.target.value)} />
-        </div>
-        <div className="anim-field">
-          <label htmlFor={durId}>dur</label>
-          <input id={durId} className="attr-value-input" value={dur} onChange={e => setDur(e.target.value)} />
-        </div>
-      </div>
+      <AnimOptionsFields value={opts} onChange={setOpts} />
       <div className="anim-actions">
-        <button className="btn btn-primary btn-small" onClick={() => addDashAnimation(from, to, dur)}>
-          {existing ? 'Actualizar' : 'Agregar animación'}
+        <button className="btn btn-primary btn-small" onClick={() => animateSelected(opts)}>
+          {animated ? 'Actualizar' : 'Animar'}
         </button>
-        {existing && (
+        {animated && (
           <button className="btn btn-danger btn-small" onClick={removeDashAnimation}>Quitar</button>
         )}
       </div>
+      <details className="anim-advanced">
+        <summary>Avanzado: marcha con valores exactos</summary>
+        <div className="anim-fields">
+          <div className="anim-field">
+            <label htmlFor={fromId}>from</label>
+            <input id={fromId} className="attr-value-input" value={from} onChange={e => setFrom(e.target.value)} />
+          </div>
+          <div className="anim-field">
+            <label htmlFor={toId}>to</label>
+            <input id={toId} className="attr-value-input" value={to} onChange={e => setTo(e.target.value)} />
+          </div>
+          <div className="anim-field">
+            <label htmlFor={durId}>dur</label>
+            <input id={durId} className="attr-value-input" value={dur} onChange={e => setDur(e.target.value)} />
+          </div>
+        </div>
+        <button className="btn btn-small" onClick={() => addDashAnimation(from, to, dur)}>Aplicar valores</button>
+      </details>
     </div>
   )
 }
