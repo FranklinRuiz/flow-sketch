@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useMemo, useId } from 'react'
+import React, { useState, useEffect, useMemo, useId, useRef } from 'react'
 import { useEditor } from '../context/EditorContext.tsx'
 import { serializeSVG } from '../utils/svgUtils.ts'
 import {
   findDashAnimation, dashCycleLength, hasLineAnimation, isStrokedOpenLine, readAnimOptions,
-  DEFAULT_DASH_DUR, DEFAULT_ANIM_OPTIONS, STYLE_LABELS, SPEED_LABELS, type AnimOptions,
+  DEFAULT_DASH_DUR, DEFAULT_ANIM_OPTIONS, type AnimOptions,
 } from '../utils/arrowUtils.ts'
 import AnimOptionsFields from './AnimOptionsFields.tsx'
 
@@ -39,7 +39,7 @@ function AttrRow({ attrName, attrValue, onSet, onDelete }: AttrRowProps): React.
         />
       </td>
       <td>
-        <button className="attr-del" title={`Eliminar atributo ${attrName}`} onClick={() => onDelete(attrName)}>
+        <button className="attr-del" title={`Eliminar atributo ${attrName}`} aria-label={`Eliminar atributo ${attrName}`} onClick={() => onDelete(attrName)}>
           ×
         </button>
       </td>
@@ -56,7 +56,8 @@ function AttributeTable({ node }: { readonly node: Element }): React.ReactElemen
   const nameId  = useId()
   const valueId = useId()
 
-  const attrs = Array.from(node.attributes)
+  // Los data-fs-* son marcas internas de la herramienta: editarlas a mano rompería la animación.
+  const attrs = Array.from(node.attributes).filter(a => !a.name.startsWith('data-fs-'))
 
   const handleAdd = (): void => {
     const name = newName.trim()
@@ -99,7 +100,7 @@ function AttributeTable({ node }: { readonly node: Element }): React.ReactElemen
           onChange={e => setNewValue(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') handleAdd() }}
         />
-        <button className="btn btn-small" onClick={handleAdd}>+</button>
+        <button className="btn btn-small" onClick={handleAdd} aria-label="Agregar atributo">+</button>
       </div>
     </>
   )
@@ -108,7 +109,7 @@ function AttributeTable({ node }: { readonly node: Element }): React.ReactElemen
 // ─── RawXMLEditor ────────────────────────────────────────────────────────────
 
 function RawXMLEditor({ node }: { readonly node: Element }): React.ReactElement {
-  const { applyRawXML, deleteSelected, treeVersion } = useEditor()
+  const { applyRawXML, treeVersion } = useEditor()
   const [rawText, setRawText] = useState(() => serializeSVG(node))
   const [error,   setError]   = useState('')
 
@@ -128,12 +129,11 @@ function RawXMLEditor({ node }: { readonly node: Element }): React.ReactElement 
         className="raw-xml"
         spellCheck={false}
         value={rawText}
-        aria-label="XML del elemento"
+        aria-label="Código SVG del elemento"
         onChange={e => setRawText(e.target.value)}
       />
       <div className="raw-actions">
-        <button className="btn btn-primary btn-small" onClick={handleApply}>Aplicar cambios</button>
-        <button className="btn btn-danger  btn-small" onClick={deleteSelected}>Eliminar</button>
+        <button className="btn btn-small" onClick={handleApply}>Aplicar código</button>
       </div>
       {error && <div className="raw-error" role="alert">{error}</div>}
     </>
@@ -171,40 +171,32 @@ function AnimationSection({ node }: { readonly node: Element }): React.ReactElem
     setDur(manual ? existing.getAttribute('dur') ?? DEFAULT_DASH_DUR : DEFAULT_DASH_DUR)
   }, [existing, defaultTo])
 
-  if (!animatable && !animated) return null
-
-  const status = !animated
-    ? '○ sin animación'
-    : `● ${current ? `${STYLE_LABELS[current.style].toLowerCase()} · ${SPEED_LABELS[current.speed].toLowerCase()}` : 'animando'}`
+  if (!animatable && !animated) {
+    return <p className="panel-note panel-note--flush">Este elemento no es una línea, así que no se puede animar.</p>
+  }
 
   return (
-    <div className="section">
-      <div className="section-title">Animación</div>
-      <div className="anim-status-row">
-        <span className={`anim-badge ${animated ? 'anim-badge--on' : ''}`}>{status}</span>
-      </div>
+    <div className="anim-section">
       <AnimOptionsFields value={opts} onChange={setOpts} />
-      <div className="anim-actions">
-        <button className="btn btn-primary btn-small" onClick={() => animateSelected(opts)}>
-          {animated ? 'Actualizar' : 'Animar'}
-        </button>
-        {animated && (
-          <button className="btn btn-danger btn-small" onClick={removeDashAnimation}>Quitar</button>
-        )}
-      </div>
+      <button className="btn btn-primary btn-block" onClick={() => animateSelected(opts)}>
+        {animated ? 'Aplicar cambios' : 'Animar'}
+      </button>
+      {animated && (
+        <button className="btn btn-quiet-danger btn-block" onClick={removeDashAnimation}>Quitar animación</button>
+      )}
       <details className="anim-advanced">
-        <summary>Avanzado: marcha con valores exactos</summary>
+        <summary>Marcha con valores exactos</summary>
         <div className="anim-fields">
-          <div className="anim-field">
-            <label htmlFor={fromId}>from</label>
+          <div>
+            <label className="field-label" htmlFor={fromId}>Desde</label>
             <input id={fromId} className="attr-value-input" value={from} onChange={e => setFrom(e.target.value)} />
           </div>
-          <div className="anim-field">
-            <label htmlFor={toId}>to</label>
+          <div>
+            <label className="field-label" htmlFor={toId}>Hasta</label>
             <input id={toId} className="attr-value-input" value={to} onChange={e => setTo(e.target.value)} />
           </div>
-          <div className="anim-field">
-            <label htmlFor={durId}>dur</label>
+          <div>
+            <label className="field-label" htmlFor={durId}>Duración</label>
             <input id={durId} className="attr-value-input" value={dur} onChange={e => setDur(e.target.value)} />
           </div>
         </div>
@@ -214,59 +206,115 @@ function AnimationSection({ node }: { readonly node: Element }): React.ReactElem
   )
 }
 
-// ─── EmptyState ──────────────────────────────────────────────────────────────
+// ─── Todas las flechas (sin selección) ───────────────────────────────────────
 
-function EmptyState(): React.ReactElement {
+function AllArrowsPanel(): React.ReactElement {
+  const { arrows, animateAllArrows, removeAllAnimations, currentRootRef, treeVersion } = useEditor()
+  // Al abrir un dibujo ya animado, las opciones parten de cómo está animado.
+  const [opts, setOpts] = useState<AnimOptions>(() => {
+    const used = arrows.map(readAnimOptions).find(o => o !== null)
+    return used ?? DEFAULT_ANIM_OPTIONS
+  })
+
+  const root = currentRootRef.current
+  const anyAnimated = useMemo(
+    () => !!root?.querySelector('animate[attributeName="stroke-dashoffset"], [data-fs-anim]'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [root, treeVersion],
+  )
+  const n = arrows.length
+
   return (
-    <div className="empty-state">
-      <svg className="empty-icon" viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-        <rect x="4"  y="4"  width="14" height="14" rx="2"/>
-        <rect x="22" y="4"  width="14" height="14" rx="2"/>
-        <rect x="4"  y="22" width="14" height="14" rx="2"/>
-        <rect x="22" y="22" width="14" height="14" rx="2"/>
-        <circle cx="20" cy="20" r="3" fill="currentColor" stroke="none"/>
-      </svg>
-      <p>Seleccioná un elemento del árbol o hacé clic directamente sobre el dibujo.</p>
+    <div className="inspector-body">
+      <h2 className="inspector-title">Animar todas</h2>
+      {n === 0 ? (
+        <p className="panel-note panel-note--flush">
+          Este dibujo no tiene flechas reconocibles. Haz clic en una línea del dibujo para animarla.
+        </p>
+      ) : (
+        <>
+          <AnimOptionsFields value={opts} onChange={setOpts} withSequence />
+          <button className="btn btn-primary btn-block" onClick={() => animateAllArrows(opts)}>
+            Animar {n} {n === 1 ? 'flecha' : 'flechas'}
+          </button>
+        </>
+      )}
+      {anyAnimated && (
+        <button className="btn btn-ghost btn-block" onClick={removeAllAnimations}>Quitar animaciones</button>
+      )}
+      {n > 0 && (
+        <p className="panel-note panel-note--flush panel-note--end">
+          Para cambiar solo una, haz clic en ella en el dibujo o en la lista.
+        </p>
+      )}
     </div>
   )
 }
 
 // ─── InspectorPanel ──────────────────────────────────────────────────────────
 
+const TAG_NAMES: Record<string, string> = {
+  svg: 'Dibujo completo', g: 'Grupo', path: 'Trazo', line: 'Línea', polyline: 'Línea', rect: 'Rectángulo',
+  circle: 'Círculo', ellipse: 'Elipse', polygon: 'Polígono', text: 'Texto', image: 'Imagen',
+}
+
+/** Número que cambia cuando se monta otro documento (abrir, pegar, deshacer). */
+function useDocumentKey(root: Element | null): number {
+  const last = useRef<{ root: Element | null; key: number }>({ root: null, key: 0 })
+  if (last.current.root !== root) last.current = { root, key: last.current.key + 1 }
+  return last.current.key
+}
+
 export default function InspectorPanel(): React.ReactElement {
-  const { selectedNode, treeVersion, selectionVersion } = useEditor()
+  const {
+    selectedNode, treeVersion, selectionVersion, arrows, clearSelection, deleteSelected, currentRootRef,
+  } = useEditor()
+  // Se recuerdan al cambiar de elemento: quien edita atributos suele revisar varios seguidos.
+  const [showAttrs, setShowAttrs] = useState(false)
+  const [showCode,  setShowCode]  = useState(false)
+  const docKey = useDocumentKey(currentRootRef.current)
+
+  if (!selectedNode) {
+    return (
+      <aside className="inspector-panel" aria-label="Animación">
+        <AllArrowsPanel key={docKey} />
+      </aside>
+    )
+  }
+
+  const index = arrows.indexOf(selectedNode)
+  const title = index >= 0 ? `Flecha ${index + 1}` : TAG_NAMES[selectedNode.tagName] ?? `<${selectedNode.tagName}>`
 
   return (
-    <aside className="inspector-panel">
-      <div className="panel-header">
-        <span className="panel-header-group">
-          <svg width="10.5" height="10.5" viewBox="0 0 13 13" fill="none">
-            <circle cx="6" cy="6" r="4" stroke="currentColor" strokeWidth="1.5"/>
-            <path d="M9 9l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-          </svg>
-          <span className="panel-title">Inspector</span>
-        </span>
-      </div>
-
-      {!selectedNode ? (
-        <EmptyState />
-      ) : (
-        <div className="inspector-body">
-          <div className="tag-badge">&lt;{selectedNode.tagName}&gt;</div>
-
-          <div className="section">
-            <div className="section-title">Atributos</div>
-            <AttributeTable key={selectionVersion} node={selectedNode} />
-          </div>
-
-          <AnimationSection key={`${selectionVersion}-${treeVersion}`} node={selectedNode} />
-
-          <div className="section">
-            <div className="section-title">XML del elemento</div>
-            <RawXMLEditor key={selectionVersion} node={selectedNode} />
-          </div>
+    <aside className="inspector-panel" aria-label="Elemento seleccionado">
+      <div className="inspector-body">
+        <div className="inspector-head">
+          <h2 className="inspector-title">{title}</h2>
+          {selectedNode !== currentRootRef.current && (
+            <button className="btn btn-ghost btn-icon" onClick={deleteSelected} title="Eliminar elemento (Supr)" aria-label="Eliminar elemento">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M2.5 4h9M5.5 4V2.5h3V4M3.7 4l.5 7.5h5.6l.5-7.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+              </svg>
+            </button>
+          )}
+          <button className="btn btn-ghost btn-icon" onClick={clearSelection} title="Quitar selección (Esc)" aria-label="Quitar selección">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
+            </svg>
+          </button>
         </div>
-      )}
+
+        <AnimationSection key={`${selectionVersion}-${treeVersion}`} node={selectedNode} />
+
+        <details className="fold" open={showAttrs} onToggle={e => setShowAttrs(e.currentTarget.open)}>
+          <summary>Atributos</summary>
+          <AttributeTable key={selectionVersion} node={selectedNode} />
+        </details>
+        <details className="fold" open={showCode} onToggle={e => setShowCode(e.currentTarget.open)}>
+          <summary>Código SVG</summary>
+          {showCode && <RawXMLEditor key={selectionVersion} node={selectedNode} />}
+        </details>
+      </div>
     </aside>
   )
 }

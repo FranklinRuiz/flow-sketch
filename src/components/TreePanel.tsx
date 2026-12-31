@@ -1,5 +1,6 @@
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useEffect, useRef } from 'react'
 import { useEditor } from '../context/EditorContext.tsx'
+import { hasLineAnimation, readAnimOptions, STYLE_LABELS } from '../utils/arrowUtils.ts'
 
 interface TreeNodeProps {
   readonly node:         Element
@@ -30,7 +31,8 @@ function TreeNode({ node, depth, selectedNode, onSelect, collapsed, onToggle }: 
           <button
             type="button"
             className="tree-toggle"
-            tabIndex={0}
+            aria-label={isCollapsed ? `Desplegar ${tagName}` : `Plegar ${tagName}`}
+            aria-expanded={!isCollapsed}
             onClick={e => { e.stopPropagation(); onToggle(node) }}
           >
             {isCollapsed ? '▸' : '▾'}
@@ -68,8 +70,56 @@ function TreeNode({ node, depth, selectedNode, onSelect, collapsed, onToggle }: 
   )
 }
 
+/** Las flechas del dibujo: pasar el cursor las resalta, un clic las selecciona. */
+function ArrowList(): React.ReactElement {
+  const { arrows, selectedNode, selectNode, updateHighlight, resetHighlight } = useEditor()
+  const activeRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => { activeRef.current?.scrollIntoView({ block: 'nearest' }) }, [selectedNode])
+
+  if (arrows.length === 0) {
+    return (
+      <p className="panel-note">
+        No hay flechas en este dibujo. Se reconocen las flechas con punta de Excalidraw. Para animar otra
+        línea, haz clic en ella.
+      </p>
+    )
+  }
+
+  return (
+    <ul className="arrow-list">
+      {arrows.map((arrow, i) => {
+        const active = arrow === selectedNode
+        const opts = readAnimOptions(arrow)
+        const status = !hasLineAnimation(arrow) ? 'Sin animar' : opts ? STYLE_LABELS[opts.style] : 'Animada'
+        return (
+          <li key={i}>
+            <button
+              type="button"
+              ref={active ? activeRef : undefined}
+              className={`arrow-item ${active ? 'arrow-item--on' : ''}`}
+              aria-pressed={active}
+              onClick={() => selectNode(arrow)}
+              onMouseEnter={() => updateHighlight(arrow)}
+              onMouseLeave={resetHighlight}
+              onFocus={() => updateHighlight(arrow)}
+              onBlur={resetHighlight}
+            >
+              <span>Flecha {i + 1}</span>
+              <span className="arrow-status">{status}</span>
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+type Tab = 'arrows' | 'layers'
+
 export default function TreePanel(): React.ReactElement {
-  const { currentRootRef, selectedNode, selectNode, treeVersion } = useEditor()
+  const { currentRootRef, selectedNode, selectNode, treeVersion, arrows } = useEditor()
+  const [tab, setTab] = useState<Tab>('arrows')
   const [collapsed, setCollapsed] = useState<Set<Element>>(new Set())
 
   const handleToggle = useCallback((node: Element): void => {
@@ -84,28 +134,36 @@ export default function TreePanel(): React.ReactElement {
   const root = currentRootRef.current
 
   return (
-    <aside className="tree-panel">
+    <aside className="tree-panel" aria-label="Contenido del dibujo">
       <div className="panel-header">
-        <span className="panel-header-group">
-          <svg width="10.5" height="10.5" viewBox="0 0 13 13" fill="none">
-            <path d="M2 2.5h9M2 6.5h6M2 10.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-          </svg>
-          <span className="panel-title">Elementos</span>
-        </span>
+        <div className="seg" role="group" aria-label="Qué mostrar">
+          <button type="button" className={`seg-item ${tab === 'arrows' ? 'seg-item--on' : ''}`}
+            aria-pressed={tab === 'arrows'} onClick={() => setTab('arrows')}>
+            Flechas{arrows.length > 0 && ` (${arrows.length})`}
+          </button>
+          <button type="button" className={`seg-item ${tab === 'layers' ? 'seg-item--on' : ''}`}
+            aria-pressed={tab === 'layers'} onClick={() => setTab('layers')}>
+            Capas
+          </button>
+        </div>
       </div>
-      <div className="tree">
-        {root && (
-          <TreeNode
-            key={treeVersion}
-            node={root}
-            depth={0}
-            selectedNode={selectedNode}
-            onSelect={selectNode}
-            collapsed={collapsed}
-            onToggle={handleToggle}
-          />
-        )}
-      </div>
+      {tab === 'arrows' ? (
+        <div className="list-scroll"><ArrowList /></div>
+      ) : (
+        <div className="tree">
+          {root && (
+            <TreeNode
+              key={treeVersion}
+              node={root}
+              depth={0}
+              selectedNode={selectedNode}
+              onSelect={selectNode}
+              collapsed={collapsed}
+              onToggle={handleToggle}
+            />
+          )}
+        </div>
+      )}
     </aside>
   )
 }

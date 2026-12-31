@@ -16,40 +16,52 @@ const STYLE_HINTS: Record<AnimStyle, string> = {
   dot:   'Un punto recorre la línea, como un mensaje que viaja.',
 }
 
+interface SegmentedProps<T extends string> {
+  readonly legend:   string
+  readonly labels:   Record<T, string>
+  readonly value:    T
+  readonly onChange: (v: T) => void
+}
+
+/** Opciones excluyentes a la vista. Son radios nativos: se recorren con las flechas del teclado. */
+function Segmented<T extends string>({ legend, labels, value, onChange }: SegmentedProps<T>): React.ReactElement {
+  const name = useId()
+  return (
+    <fieldset className="seg-field">
+      <legend className="field-label">{legend}</legend>
+      <div className="seg">
+        {(Object.keys(labels) as T[]).map(k => (
+          <label key={k} className={`seg-item ${k === value ? 'seg-item--on' : ''}`}>
+            <input type="radio" className="sr-only" name={name} checked={k === value} onChange={() => onChange(k)} />
+            {labels[k]}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  )
+}
+
 export default function AnimOptionsFields({ value, onChange, withSequence = false }: Props): React.ReactElement {
-  const styleId = useId()
-  const speedId = useId()
   const set = <K extends keyof AnimOptions>(key: K, v: AnimOptions[K]): void => onChange({ ...value, [key]: v })
+  const noSequence = value.style === 'march'
 
   return (
     <div className="anim-options">
-      <div className="anim-options-row">
-        <div className="anim-field">
-          <label htmlFor={styleId}>Estilo</label>
-          <select id={styleId} className="attr-value-input" value={value.style}
-            onChange={e => set('style', e.target.value as AnimStyle)}>
-            {(Object.keys(STYLE_LABELS) as AnimStyle[]).map(s => <option key={s} value={s}>{STYLE_LABELS[s]}</option>)}
-          </select>
-        </div>
-        <div className="anim-field">
-          <label htmlFor={speedId}>Velocidad</label>
-          <select id={speedId} className="attr-value-input" value={value.speed}
-            onChange={e => set('speed', e.target.value as AnimSpeed)}>
-            {(Object.keys(SPEED_LABELS) as AnimSpeed[]).map(s => <option key={s} value={s}>{SPEED_LABELS[s]}</option>)}
-          </select>
-        </div>
-      </div>
-      <div className="anim-options-hint">{STYLE_HINTS[value.style]}</div>
+      <Segmented<AnimStyle> legend="Estilo" labels={STYLE_LABELS} value={value.style} onChange={v => set('style', v)} />
+      <p className="help-text">{STYLE_HINTS[value.style]}</p>
+      <Segmented<AnimSpeed> legend="Velocidad" labels={SPEED_LABELS} value={value.speed} onChange={v => set('speed', v)} />
       <label className="check-row">
         <input type="checkbox" checked={value.reverse} onChange={e => set('reverse', e.target.checked)} />
         Invertir sentido
       </label>
       {withSequence && (
-        <label className={`check-row ${value.style === 'march' ? 'check-row--off' : ''}`}>
-          <input type="checkbox" checked={value.sequence && value.style !== 'march'} disabled={value.style === 'march'}
+        <label className={`check-row ${noSequence ? 'check-row--off' : ''}`}>
+          <input type="checkbox" checked={value.sequence && !noSequence} disabled={noSequence}
             onChange={e => set('sequence', e.target.checked)} />
-          En secuencia, de izquierda a derecha
-          {value.style === 'march' && <span className="check-hint">(trazado o punto)</span>}
+          <span>
+            Una tras otra, de izquierda a derecha
+            {noSequence && <span className="check-hint"> (con trazado o punto)</span>}
+          </span>
         </label>
       )}
     </div>

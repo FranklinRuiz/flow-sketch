@@ -9,23 +9,25 @@ import React, {
   type ReactNode, useReducer,
 } from 'react'
 import { DEFAULT_SVG, parseSVGString, serializeSVG, naturalSize, SVG_NS } from '../utils/svgUtils.ts'
+import type { ExportFormat } from '../utils/animationExport.ts'
 import {
   setDashAnimation,
   clearLineAnimation,
   animateLine,
   animateAllArrows as animateAllArrowsIn,
   removeAllDashAnimations,
+  findArrowShafts,
+  isStrokedOpenLine,
+  motionPathData,
   type AnimOptions,
 } from '../utils/arrowUtils.ts'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-interface HighlightStyle {
-  left:   number
-  top:    number
-  width:  number
-  height: number
-}
+/** Una línea se resalta siguiendo su recorrido; el resto, con un recuadro. */
+type Highlight =
+  | { kind: 'box'; left: number; top: number; width: number; height: number }
+  | { kind: 'line'; d: string; transform: string }
 
 interface ModalState {
   type:    'alert' | 'confirm'
@@ -40,7 +42,9 @@ export interface EditorContextType {
   currentSelectionRef:  React.RefObject<Element | null>
   selectedNode:         Element | null
   zoomDisplay:          string
-  highlightStyle:       HighlightStyle | null
+  highlight:            Highlight | null
+  /** Trazos de las flechas del dibujo, en orden de documento. */
+  arrows:               Element[]
   treeVersion:          number
   selectionVersion:     number
   modal:                ModalState | null
@@ -55,6 +59,8 @@ export interface EditorContextType {
   selectNode:           (node: Element) => void
   clearSelection:       () => void
   updateHighlight:      (node: Element) => void
+  /** Vuelve a resaltar la selección (o nada), tras resaltar otra cosa al pasar el cursor. */
+  resetHighlight:       () => void
   setAttrOnSelected:    (name: string, value: string) => void
   removeAttrFromSelected: (name: string) => void
   addAttrToSelected:    (name: string, value: string) => boolean
@@ -74,7 +80,8 @@ export interface EditorContextType {
   canUndo:              boolean
   canRedo:              boolean
   exportModalOpen:      boolean
-  openExportModal:      () => void
+  exportFormat:         ExportFormat
+  openExportModal:      (format: ExportFormat) => void
   closeExportModal:     () => void
 }
 
@@ -90,6 +97,8 @@ function baseName(fileName: string): string {
 
 function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
+  // En una casilla, opción o deslizador no se escribe: ahí Ctrl+Z debe deshacer.
+  if (el instanceof HTMLInputElement && ['radio', 'checkbox', 'range'].includes(el.type)) return false
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
 }
 
@@ -117,12 +126,13 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
   const futureRef           = useRef<string[]>([])
 
   const [zoomDisplay,   setZoomDisplay]   = useState('100%')
-  const [highlightStyle, setHighlightStyle] = useState<HighlightStyle | null>(null)
+  const [highlight,     setHighlight]     = useState<Highlight | null>(null)
   const [selectedNode,  setSelectedNode]  = useState<Element | null>(null)
   const [modal,         setModal]         = useState<ModalState | null>(null)
   const [treeVersion,      setTreeVersion]      = useState(0)
   const [selectionVersion, setSelectionVersion] = useState(0)
   const [exportModalOpen,  setExportModalOpen]  = useState(false)
+  const [exportFormat,     setExportFormat]     = useState<ExportFormat>('gif')
   const [fileBaseName,     setFileBaseName]     = useState(DEFAULT_NAME)
   const [historyVersion,   setHistoryVersion]   = useState(0)
 
@@ -134,21 +144,35 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
   // ── Highlight ──────────────────────────────────────────────────────────────
   const updateHighlight = useCallback((node: Element) => {
     const vp = previewViewportRef.current
-    if (!vp) { setHighlightStyle(null); return }
+    if (!vp) { setHighlight(null); return }
     try {
       const rect = node.getBoundingClientRect()
-      if (!rect || (rect.width === 0 && rect.height === 0)) { setHighlightStyle(null); return }
+      if (!rect || (rect.width === 0 && rect.height === 0)) { setHighlight(null); return }
       const vpRect = vp.getBoundingClientRect()
-      setHighlightStyle({
+      const d = isStrokedOpenLine(node) ? motionPathData(node) : null
+      const m = d ? (node as SVGGraphicsElement).getScreenCTM() : null
+      if (d && m) {
+        const x = m.e - vpRect.left + vp.scrollLeft
+        const y = m.f - vpRect.top  + vp.scrollTop
+        setHighlight({ kind: 'line', d, transform: `matrix(${m.a} ${m.b} ${m.c} ${m.d} ${x} ${y})` })
+        return
+      }
+      setHighlight({
+        kind:   'box',
         left:   rect.left - vpRect.left + vp.scrollLeft,
         top:    rect.top  - vpRect.top  + vp.scrollTop,
         width:  rect.width,
         height: rect.height,
       })
     } catch {
-      setHighlightStyle(null)
+      setHighlight(null)
     }
   }, [])
+
+  const resetHighlight = useCallback(() => {
+    if (currentSelectionRef.current) updateHighlight(currentSelectionRef.current)
+    else setHighlight(null)
+  }, [updateHighlight])
 
   // ── Zoom ───────────────────────────────────────────────────────────────────
   // El tamaño del host se fija en píxeles ya escalados (naturalSize × zoom)
@@ -202,7 +226,7 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
   const clearSelection = useCallback(() => {
     currentSelectionRef.current = null
     setSelectedNode(null)
-    setHighlightStyle(null)
+    setHighlight(null)
   }, [])
 
   // ── Montaje SVG ────────────────────────────────────────────────────────────
@@ -215,7 +239,7 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     currentRootRef.current     = imported
     currentSelectionRef.current = null
     setSelectedNode(null)
-    setHighlightStyle(null)
+    setHighlight(null)
     setTreeVersion(v => v + 1)
     requestAnimationFrame(keepZoom ? applyZoom : fitZoom)
   }, [fitZoom, applyZoom])
@@ -393,13 +417,12 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
   const removeAllAnimations = useCallback(() => {
     const root = currentRootRef.current
     if (!root) return
-    showConfirm('¿Quitar todas las animaciones de flechas del dibujo?', () => {
-      checkpoint()
-      removeAllDashAnimations(root)
-      refreshTree()
-      rerender()
-    })
-  }, [checkpoint, refreshTree, showConfirm])
+    // Sin confirmación: se puede deshacer.
+    checkpoint()
+    removeAllDashAnimations(root)
+    refreshTree()
+    rerender()
+  }, [checkpoint, refreshTree])
 
   // ── Aplicar XML raw ───────────────────────────────────────────────────────
   const applyRawXML = useCallback((text: string): { error: string | null } => {
@@ -409,7 +432,7 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     try {
       const wrapped = `<svg xmlns="${SVG_NS}" xmlns:xlink="http://www.w3.org/1999/xlink">${text}</svg>`
       const parsed  = parseSVGString(wrapped)
-      if (!parsed.ok) throw new Error('XML mal formado. Revisá que todas las etiquetas estén bien cerradas.')
+      if (!parsed.ok) throw new Error('XML mal formado. Revisa que todas las etiquetas estén bien cerradas.')
       const children = Array.from(parsed.root.children)
       if (children.length !== 1) throw new Error('Debe haber exactamente un elemento en el XML.')
       checkpoint()
@@ -440,7 +463,7 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
       node.remove()
       currentSelectionRef.current = null
       setSelectedNode(null)
-      setHighlightStyle(null)
+      setHighlight(null)
       setTreeVersion(v => v + 1)
     })
   }, [showAlert, showConfirm, checkpoint])
@@ -463,7 +486,10 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
   }, [fileBaseName])
 
   // ── Exportación de animación ───────────────────────────────────────────────
-  const openExportModal  = useCallback(() => setExportModalOpen(true),  [])
+  const openExportModal  = useCallback((format: ExportFormat) => {
+    setExportFormat(format)
+    setExportModalOpen(true)
+  }, [])
   const closeExportModal = useCallback(() => setExportModalOpen(false), [])
 
   // ── Atajos de teclado ──────────────────────────────────────────────────────
@@ -503,6 +529,13 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     return () => window.removeEventListener('paste', onPaste)
   }, [loadSVGString])
 
+  const arrows = useMemo(
+    () => (currentRootRef.current ? findArrowShafts(currentRootRef.current) : []),
+    // treeVersion cambia con cada edición o documento nuevo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [treeVersion],
+  )
+
   const canUndo = historyVersion >= 0 && pastRef.current.length > 0
   const canRedo = historyVersion >= 0 && futureRef.current.length > 0
 
@@ -514,7 +547,8 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     currentSelectionRef,
     selectedNode,
     zoomDisplay,
-    highlightStyle,
+    highlight,
+    arrows,
     treeVersion,
     selectionVersion,
     modal,
@@ -528,6 +562,7 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     selectNode,
     clearSelection,
     updateHighlight,
+    resetHighlight,
     setAttrOnSelected,
     removeAttrFromSelected,
     addAttrToSelected,
@@ -547,16 +582,17 @@ export function EditorProvider({ children }: { readonly children: ReactNode }): 
     canUndo,
     canRedo,
     exportModalOpen,
+    exportFormat,
     openExportModal,
     closeExportModal,
   }), [
-    selectedNode, zoomDisplay, highlightStyle, treeVersion, selectionVersion, modal,
+    selectedNode, zoomDisplay, highlight, arrows, treeVersion, selectionVersion, modal,
     closeModal, showAlert, showConfirm, fileBaseName, loadSVGString, loadInitial, resetToDefault,
-    selectNode, clearSelection, updateHighlight, setAttrOnSelected, removeAttrFromSelected,
+    selectNode, clearSelection, updateHighlight, resetHighlight, setAttrOnSelected, removeAttrFromSelected,
     addAttrToSelected, applyRawXML, deleteSelected, downloadSVG,
     zoomIn, zoomOut, fitZoom, addDashAnimation, animateSelected, removeDashAnimation,
     animateAllArrows, removeAllAnimations, undo, redo, canUndo, canRedo,
-    exportModalOpen, openExportModal, closeExportModal,
+    exportModalOpen, exportFormat, openExportModal, closeExportModal,
   ])
 
   return <EditorContext.Provider value={value}>{children}</EditorContext.Provider>

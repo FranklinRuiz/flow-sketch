@@ -34,6 +34,8 @@ const DASH_ATTR = 'stroke-dashoffset'
 const GENERATED = 'data-fs-anim'
 /** Guarda el stroke-dasharray original ('' si no tenía) cuando la herramienta lo cambia. */
 const ORIG_DASH = 'data-fs-orig-dash'
+/** Guarda el `d` original cuando el trazado une los tramos de una flecha con codos. */
+const ORIG_D = 'data-fs-orig-d'
 /** Opciones con las que se animó el elemento (JSON), para mostrarlas en el inspector. */
 const OPTS_ATTR = 'data-fs-opts'
 
@@ -137,6 +139,21 @@ export function findArrowShafts(root: Element): Element[] {
     a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
 }
 
+/**
+ * La flecha a la que pertenece un elemento (su punta, su trazo o el punto que la
+ * recorre), o null si no es parte de una. Así un clic en la punta elige la flecha.
+ */
+export function arrowShaftOf(el: Element): Element | null {
+  let node: Element | null = el
+  while (node?.tagName === 'circle' && node.hasAttribute(GENERATED)) node = node.previousElementSibling
+  if (!node) return null
+  for (let g = node.closest('g'); g; g = g.parentElement?.closest('g') ?? null) {
+    const shaft = excalidrawShaft(g)
+    if (shaft) return shaft
+  }
+  return isStrokedOpenLine(node) && hasMarker(node) ? node : null
+}
+
 // ─── Geometría ──────────────────────────────────────────────────────────────
 
 type Geometry = SVGGeometryElement & { getTotalLength?: () => number }
@@ -169,8 +186,42 @@ function orderLeftToRight(els: Element[]): Element[] {
   })
 }
 
-/** Primer subtrazo de la línea como datos de path (Excalidraw dibuja cada línea dos veces en el mismo path). */
-function motionPathData(el: Element): string | null {
+/** Separación máxima entre el fin de un tramo y el inicio del siguiente (Excalidraw los desvía un poco). */
+const JOIN_TOLERANCE = 5
+
+/**
+ * Une los subtrazos de un path en un solo recorrido. Excalidraw parte las
+ * flechas con codos en un subtrazo por tramo y a menudo dibuja cada uno dos
+ * veces: se encadenan los que siguen donde terminó el anterior y se omiten los
+ * repetidos. `joined` indica si hubo tramos que unir.
+ */
+export function chainSubpaths(d: string): { d: string; joined: boolean } {
+  const subs = d.trim().split(/(?=[Mm])/).map(t => t.trim()).filter(Boolean)
+  // Con comandos relativos o H, V y Z el punto final no son los dos últimos números.
+  if (subs.length < 2 || /[a-zHVZ]/.test(d.replace(/e[-+]?\d/gi, ''))) return { d: subs[0] ?? d, joined: false }
+
+  const ends = (t: string): { x0: number; y0: number; x1: number; y1: number } => {
+    const n = (t.match(/[-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?/gi) ?? []).map(Number)
+    return { x0: n[0], y0: n[1], x1: n[n.length - 2], y1: n[n.length - 1] }
+  }
+  let out  = subs[0]
+  let last = ends(subs[0])
+  let joined = false
+  for (const sub of subs.slice(1)) {
+    const cur = ends(sub)
+    const gap     = Math.hypot(cur.x0 - last.x1, cur.y0 - last.y1)
+    const toStart = Math.hypot(cur.x0 - last.x0, cur.y0 - last.y0)
+    if (gap > JOIN_TOLERANCE || gap >= toStart) continue
+    // El inicio del tramo pasa a ser una línea hasta él: nula si coinciden, mínima si no.
+    out += ` L${sub.slice(1).trim()}`
+    last = cur
+    joined = true
+  }
+  return { d: out, joined }
+}
+
+/** Recorrido completo de la línea, de inicio a fin, como datos de path. */
+export function motionPathData(el: Element): string | null {
   if (el.tagName === 'line') {
     const a = (n: string): string => el.getAttribute(n) ?? '0'
     return `M${a('x1')} ${a('y1')} L${a('x2')} ${a('y2')}`
@@ -183,9 +234,7 @@ function motionPathData(el: Element): string | null {
     return `M${pairs.join(' L')}`
   }
   const d = el.getAttribute('d')?.trim()
-  if (!d) return null
-  const second = d.slice(1).search(/[Mm]/)
-  return second === -1 ? d : d.slice(0, second + 1).trim()
+  return d ? chainSubpaths(d).d : null
 }
 
 // ─── Aplicar y quitar animaciones ───────────────────────────────────────────
@@ -235,6 +284,10 @@ export function clearLineAnimation(el: Element): boolean {
     if (orig) el.setAttribute('stroke-dasharray', orig)
     else el.removeAttribute('stroke-dasharray')
     el.removeAttribute(ORIG_DASH)
+  }
+  if (el.hasAttribute(ORIG_D)) {
+    el.setAttribute('d', el.getAttribute(ORIG_D) ?? '')
+    el.removeAttribute(ORIG_D)
   }
   el.removeAttribute(OPTS_ATTR)
   return removed
@@ -298,8 +351,16 @@ export function animateLine(el: Element, opts: AnimOptions, slot?: Slot): boolea
   const dur = `${round(timing.dur)}s`
 
   if (opts.style === 'draw') {
+    // El patrón de guiones empieza de nuevo en cada subtrazo: sin unirlos, los
+    // tramos de una flecha con codos se dibujarían todos a la vez.
+    const d = el.getAttribute('d')
+    const chain = el.tagName === 'path' && d ? chainSubpaths(d) : null
+    if (d && chain?.joined) {
+      el.setAttribute(ORIG_D, d)
+      el.setAttribute('d', chain.d)
+    }
     const length = totalLength(el)
-    if (length <= 0) return false
+    if (length <= 0) { clearLineAnimation(el); return false }
     const L = round(length)
     const hidden = opts.reverse ? -L : L
     rememberDash(el)

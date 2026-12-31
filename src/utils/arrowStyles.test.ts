@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, beforeAll } from 'vitest'
 import excalidrawSample from './__fixtures__/excalidraw-arquitectura.svg?raw'
 import {
   animateLine,
-  animateAllArrows,
+  animateAllArrows, arrowShaftOf, chainSubpaths,
   removeAllDashAnimations,
   clearLineAnimation,
   findArrowShafts,
@@ -124,6 +124,49 @@ describe('estilo punto viajero', () => {
 })
 
 // ─── Secuencia ──────────────────────────────────────────────────────────────
+
+describe('arrowShaftOf', () => {
+  it('la punta y el punto viajero llevan a su flecha', () => {
+    const root = mount(`${SVG_OPEN}${excalidrawArrow('a')}<rect id="caja" width="5" height="5"/></svg>`)
+    animateAllArrows(root, opts({ style: 'dot' }))
+    const shaft = root.querySelector('#a')!
+    const head = shaft.parentElement!.nextElementSibling!.querySelector('path')!
+    expect(arrowShaftOf(head)).toBe(shaft)
+    expect(arrowShaftOf(root.querySelector('circle')!)).toBe(shaft)
+    expect(arrowShaftOf(shaft)).toBe(shaft)
+    expect(arrowShaftOf(root.querySelector('#caja')!)).toBeNull()
+  })
+})
+
+describe('flechas con codos', () => {
+  // Como las exporta Excalidraw: un subtrazo por tramo, cada uno repetido.
+  const ELBOW = 'M0 0 C0 -5 0 -9 0 -10 M0 0 C0 -5 0 -9 0 -10 M0 -10 C0 -20 6 -20 10 -20 M0 -10 C0 -20 6 -20 10 -20'
+  const JOINED = 'M0 0 C0 -5 0 -9 0 -10 L0 -10 C0 -20 6 -20 10 -20'
+
+  it('une los tramos y omite los repetidos', () => {
+    expect(chainSubpaths(ELBOW)).toEqual({ d: JOINED, joined: true })
+  })
+
+  it('une tramos con inicio ligeramente desviado', () => {
+    expect(chainSubpaths('M0 0 L50 1 M0.5 -1 L49 0 M49.5 0.2 L50 40').d).toBe('M0 0 L50 1 L49.5 0.2 L50 40')
+  })
+
+  it('no une trazos separados ni toca los comandos relativos', () => {
+    expect(chainSubpaths('M0 0 L50 0 M200 0 L300 0')).toEqual({ d: 'M0 0 L50 0', joined: false })
+    expect(chainSubpaths('M0 0 l50 0 M50 0 l0 40').joined).toBe(false)
+  })
+
+  it('el punto recorre toda la flecha y el trazado restaura el original', () => {
+    const root = mount(`${SVG_OPEN}<path id="a" d="${ELBOW}" stroke="#000" fill="none" marker-end="url(#m)"/></svg>`)
+    const before = serialize(root)
+    animateAllArrows(root, opts({ style: 'dot' }))
+    expect(root.querySelector('animateMotion')!.getAttribute('path')).toBe(JOINED)
+    animateAllArrows(root, opts({ style: 'draw' }))
+    expect(root.querySelector('#a')!.getAttribute('d')).toBe(JOINED)
+    removeAllDashAnimations(root)
+    expect(serialize(root)).toBe(before)
+  })
+})
 
 describe('secuencia', () => {
   it('cada flecha se anima en su tramo de un ciclo compartido', () => {

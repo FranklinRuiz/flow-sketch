@@ -1,12 +1,15 @@
 import React, { useEffect, useCallback, useRef, useState } from 'react'
 import { useEditor } from '../context/EditorContext.tsx'
+import { arrowShaftOf } from '../utils/arrowUtils.ts'
 import { pickElementNear } from '../utils/svgUtils.ts'
 import { loopInfo } from '../utils/timing.ts'
-import AnimateMenu from './AnimateMenu.tsx'
 
 // ─── Reproducción ────────────────────────────────────────────────────────────
 
-/** Reproducir / pausar y recorrer el bucle de animación para revisarlo antes de exportar. */
+/**
+ * Reproducir / pausar el bucle de animación. La línea de tiempo solo aparece en
+ * pausa: con bucles cortos (0,6 s) un cursor en movimiento distrae del dibujo.
+ */
 function PlaybackBar(): React.ReactElement | null {
   const { currentRootRef, treeVersion } = useEditor()
   const [playing, setPlaying] = useState(true)
@@ -23,71 +26,71 @@ function PlaybackBar(): React.ReactElement | null {
   useEffect(() => {
     const root = currentRootRef.current
     if (!root) return
-    setLoop(loopInfo(root))
+    const info = loopInfo(root)
+    setLoop(info)
     if (root !== lastRoot.current) {
       lastRoot.current = root
       setPlaying(true)
     } else if (!playing) {
-      (root as SVGSVGElement).pauseAnimations?.()
+      const s = svg()
+      s?.pauseAnimations()
+      setTime(s ? s.getCurrentTime() % (info.durationMs / 1000) : 0)
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [treeVersion])
 
   const loopS = loop.durationMs / 1000
 
-  useEffect(() => {
-    if (!playing) return
-    let id = 0
-    const tick = (): void => {
-      const s = svg()
-      if (s) setTime(s.getCurrentTime() % loopS)
-      id = requestAnimationFrame(tick)
-    }
-    id = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(id)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, loopS])
-
-  if (!loop.hasAnimation) return null
+  if (!loop.hasAnimation) {
+    return <span className="playback-status">Arrastra un SVG al lienzo o pégalo con Ctrl+V</span>
+  }
 
   const toggle = (): void => {
     const s = svg()
     if (!s) return
-    if (playing) s.pauseAnimations()
-    else s.unpauseAnimations()
+    if (playing) {
+      s.pauseAnimations()
+      setTime(s.getCurrentTime() % loopS)
+    } else {
+      s.unpauseAnimations()
+    }
     setPlaying(!playing)
   }
 
   const scrub = (value: number): void => {
     const s = svg()
     if (!s) return
-    s.pauseAnimations()
     s.setCurrentTime(value)
-    setPlaying(false)
     setTime(value)
   }
 
   return (
-    <div className="playback-bar">
-      <button className="zoom-btn playback-btn" onClick={toggle} title={playing ? 'Pausar' : 'Reproducir'}
+    <>
+      <button className="btn btn-icon" onClick={toggle} title={playing ? 'Pausar' : 'Reproducir'}
         aria-label={playing ? 'Pausar animación' : 'Reproducir animación'}>
         {playing
           ? <svg width="12" height="12" viewBox="0 0 12 12"><rect x="2.5" y="2" width="2.5" height="8" rx=".6" fill="currentColor"/><rect x="7" y="2" width="2.5" height="8" rx=".6" fill="currentColor"/></svg>
           : <svg width="12" height="12" viewBox="0 0 12 12"><path d="M3 1.8v8.4L10 6z" fill="currentColor"/></svg>}
       </button>
-      <input
-        className="playback-range"
-        type="range"
-        min={0}
-        max={loopS}
-        step={0.01}
-        value={Math.min(time, loopS)}
-        aria-label="Tiempo de la animación"
-        onChange={e => scrub(Number(e.target.value))}
-      />
-      <span className="playback-time">{time.toFixed(2)} / {loopS.toFixed(2)} s</span>
+      {playing ? (
+        <span className="playback-status">En bucle · {Number(loopS.toFixed(2))} s</span>
+      ) : (
+        <>
+          <input
+            className="playback-range"
+            type="range"
+            min={0}
+            max={loopS}
+            step={0.01}
+            value={Math.min(time, loopS)}
+            aria-label="Tiempo de la animación"
+            onChange={e => scrub(Number(e.target.value))}
+          />
+          <span className="playback-time">{time.toFixed(2)} / {loopS.toFixed(2)} s</span>
+        </>
+      )}
       {!loop.seamless && <span className="playback-warn" title="Las duraciones no tienen un múltiplo común razonable">bucle con salto</span>}
-    </div>
+    </>
   )
 }
 
@@ -104,11 +107,10 @@ export default function PreviewPanel(): React.ReactElement {
     updateHighlight,
     currentSelectionRef,
     zoomDisplay,
-    highlightStyle,
+    highlight,
     zoomIn,
     zoomOut,
     fitZoom,
-    removeAllAnimations,
   } = useEditor()
 
   useEffect(() => {
@@ -146,7 +148,7 @@ export default function PreviewPanel(): React.ReactElement {
     const host = svgHostRef.current
     if (!host) return
     const el = pickElementNear(e.clientX, e.clientY, host)
-    if (el?.nodeType === 1) selectNode(el)
+    if (el?.nodeType === 1) selectNode(arrowShaftOf(el) ?? el)
     else clearSelection()
   }, [svgHostRef, selectNode, clearSelection])
 
@@ -163,34 +165,6 @@ export default function PreviewPanel(): React.ReactElement {
 
   return (
     <section className="preview-panel">
-      <div className="preview-toolbar">
-        <div className="zoom-group">
-          <button className="zoom-btn" onClick={zoomOut} title="Reducir zoom">
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6h7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>
-          </button>
-          <span className="zoom-label">{zoomDisplay}</span>
-          <button className="zoom-btn" onClick={zoomIn}  title="Aumentar zoom">
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 2.5v7M2.5 6h7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>
-          </button>
-        </div>
-        <div className="toolbar-sep" />
-        <button className="btn btn-small btn-ghost" onClick={fitZoom}>
-          <svg width="11" height="11" viewBox="0 0 13 13" fill="none">
-            <path d="M1.5 4.5v-3h3M11.5 4.5v-3h-3M1.5 8.5v3h3M11.5 8.5v3h-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-          Ajustar
-        </button>
-        <div className="toolbar-sep" />
-        <AnimateMenu />
-        <button className="btn btn-small btn-ghost" onClick={removeAllAnimations} title="Quita todas las animaciones de flechas">
-          Quitar animaciones
-        </button>
-        <span className="hint">
-          <svg width="10.5" height="10.5" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2"/><path d="M6 5.3v3M6 3.7v.1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/></svg>
-          <span className="hint-text">Clic sobre el dibujo para seleccionar · Ctrl+V pega un SVG</span>
-        </span>
-      </div>
-
       <div
         className="preview-viewport"
         ref={previewViewportRef}
@@ -206,19 +180,31 @@ export default function PreviewPanel(): React.ReactElement {
           onClick={handleCanvasClick}
           onKeyDown={handleCanvasKey}
         />
-        {highlightStyle && (
+        {highlight?.kind === 'line' && (
+          <svg className="highlight-line" aria-hidden="true">
+            <path d={highlight.d} transform={highlight.transform} vectorEffect="non-scaling-stroke" />
+          </svg>
+        )}
+        {highlight?.kind === 'box' && (
           <div
             className="highlight-box"
-            style={{
-              left:   highlightStyle.left,
-              top:    highlightStyle.top,
-              width:  highlightStyle.width,
-              height: highlightStyle.height,
-            }}
+            style={{ left: highlight.left, top: highlight.top, width: highlight.width, height: highlight.height }}
           />
         )}
       </div>
-      <PlaybackBar />
+      <div className="status-bar">
+        <div className="playback"><PlaybackBar /></div>
+        <div className="zoom-group" role="group" aria-label="Zoom">
+          <button className="btn btn-ghost btn-icon" onClick={zoomOut} title="Reducir zoom" aria-label="Reducir zoom">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6h7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>
+          </button>
+          <span className="zoom-label">{zoomDisplay}</span>
+          <button className="btn btn-ghost btn-icon" onClick={zoomIn} title="Aumentar zoom" aria-label="Aumentar zoom">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>
+          </button>
+          <button className="btn btn-ghost" onClick={fitZoom} title="Ver el dibujo completo">Ajustar</button>
+        </div>
+      </div>
     </section>
   )
 }

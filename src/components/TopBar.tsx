@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useEditor } from '../context/EditorContext.tsx'
 
 function BrandIcon(): React.ReactElement {
@@ -14,9 +14,64 @@ function BrandIcon(): React.ReactElement {
   )
 }
 
+/** Un solo lugar para llevarse el resultado, sea cual sea el formato. */
+function ExportMenu(): React.ReactElement {
+  const { downloadSVG, openExportModal } = useEditor()
+  const [open, setOpen] = useState(false)
+  const wrapRef    = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent): void => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
+    }
+    // En captura: Escape cierra el menú sin quitar además la selección del dibujo.
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+      triggerRef.current?.focus()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  const items = [
+    { title: 'SVG animado', desc: 'Nítido a cualquier tamaño. Para web y GitHub.', run: downloadSVG },
+    { title: 'GIF',         desc: 'Se ve en todas partes, también en chats.',      run: () => openExportModal('gif') },
+    { title: 'Video',       desc: 'MP4 o WebM. Para presentaciones y redes.',      run: () => openExportModal('mp4') },
+  ]
+
+  return (
+    <div className="menu-wrap" ref={wrapRef}>
+      <button ref={triggerRef} className="btn btn-primary" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        Exportar
+        <svg width="9" height="9" viewBox="0 0 8 8" fill="none" aria-hidden="true">
+          <path d="M1.5 3l2.5 2.5L6.5 3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+      </button>
+      {open && (
+        <div className="menu-panel">
+          {items.map(it => (
+            <button key={it.title} type="button" className="menu-item" onClick={() => { setOpen(false); it.run() }}>
+              <span className="menu-item-title">{it.title}</span>
+              <span className="menu-item-desc">{it.desc}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function TopBar(): React.ReactElement {
   const {
-    loadSVGString, downloadSVG, showConfirm, resetToDefault, openExportModal, undo, redo, canUndo, canRedo,
+    loadSVGString, showConfirm, resetToDefault, undo, redo, canUndo, canRedo, fileBaseName,
   } = useEditor()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -29,18 +84,18 @@ export default function TopBar(): React.ReactElement {
 
   const handleReset = (): void => {
     showConfirm(
-      '¿Descartar el SVG actual y volver al ejemplo por defecto?',
+      '¿Reemplazar el dibujo actual por el de ejemplo? No se puede deshacer.',
       resetToDefault,
     )
   }
 
   return (
-    <div className="topbar">
+    <header className="topbar">
       <div className="brand">
         <BrandIcon />
         <div className="brand-text">
           <span className="brand-title">flow-sketch</span>
-          <span className="brand-sub">anima las flechas de tus diagramas</span>
+          <span className="brand-sub" title={`${fileBaseName}.svg`}>{fileBaseName}.svg</span>
         </div>
       </div>
 
@@ -50,7 +105,7 @@ export default function TopBar(): React.ReactElement {
             <path d="M7 9.5V2M7 2L4 5M7 2l3 3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
             <path d="M2 9.5v1.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
-          Abrir SVG
+          Abrir
         </button>
         <input
           ref={fileInputRef}
@@ -66,7 +121,7 @@ export default function TopBar(): React.ReactElement {
             <path d="M3 2h5l3 3v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"/>
             <path d="M7 6.5v4M5 8.5h4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
           </svg>
-          Nuevo
+          Ejemplo
         </button>
         <div className="topbar-sep" />
         <button className="btn btn-ghost btn-icon" onClick={undo} disabled={!canUndo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer">
@@ -82,21 +137,8 @@ export default function TopBar(): React.ReactElement {
           </svg>
         </button>
         <div className="topbar-sep" />
-        <button className="btn btn-ghost" onClick={openExportModal}>
-          <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
-            <rect x="1.5" y="3.5" width="11" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.3"/>
-            <path d="M3.7 6v2M3.7 6h1.1a.7.7 0 0 1 0 1.4H3.9M6.3 8V6h1.3M6.3 7.1h1M9 6v2M9 6h1.3" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-          Exportar animación
-        </button>
-        <button className="btn btn-primary" onClick={downloadSVG}>
-          <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
-            <path d="M7 2v7.5M7 9.5l-3-3M7 9.5l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
-            <path d="M2 9.5v1.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-          Descargar SVG
-        </button>
+        <ExportMenu />
       </div>
-    </div>
+    </header>
   )
 }

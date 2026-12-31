@@ -9,17 +9,18 @@ type Status = 'idle' | 'exporting' | 'error'
 
 const fmtSeconds = (ms: number): string => (ms / 1000).toFixed(2).replace(/\.?0+$/, '')
 
-export default function ExportModal(): React.ReactElement | null {
-  const { exportModalOpen, closeExportModal, currentRootRef, showAlert, fileBaseName } = useEditor()
+/** App lo monta al abrirlo y lo desmonta al cerrarlo: cada apertura empieza de cero. */
+export default function ExportModal(): React.ReactElement {
+  const { exportFormat, closeExportModal, currentRootRef, showAlert, fileBaseName } = useEditor()
   const dialogRef = useRef<HTMLDialogElement>(null)
 
   const loop = useMemo(() => {
     const root = currentRootRef.current
-    if (!root || !exportModalOpen) return { durationMs: 2000, hasAnimation: false, seamless: true }
+    if (!root) return { durationMs: 2000, hasAnimation: false, seamless: true }
     return loopInfo(root)
-  }, [currentRootRef, exportModalOpen])
+  }, [currentRootRef])
 
-  const [format,      setFormat]      = useState<ExportFormat>('gif')
+  const [format,      setFormat]      = useState<ExportFormat>(exportFormat)
   const [videoOk,     setVideoOk]     = useState<ExportFormat[]>([])
   const [videoChecked, setVideoChecked] = useState(false)
   const [durationS,   setDurationS]   = useState('2')
@@ -32,34 +33,31 @@ export default function ExportModal(): React.ReactElement | null {
 
   const scaleNum = Number.parseFloat(scale) || 0
 
-  useEffect(() => {
-    if (!exportModalOpen) return
-    setStatus('idle')
-    setProgress(0)
-    setError(null)
-  }, [exportModalOpen])
-
   // Duración sugerida: un bucle para GIF; para video, los bucles que entren en ~4 s.
   useEffect(() => {
-    if (!exportModalOpen) return
     const loops = format === 'gif' ? 1 : Math.max(1, Math.ceil(4000 / loop.durationMs))
     setDurationS(fmtSeconds(loop.durationMs * loops))
-  }, [exportModalOpen, format, loop.durationMs])
+  }, [format, loop.durationMs])
 
   useEffect(() => {
     const root = currentRootRef.current
-    if (!exportModalOpen || !root || scaleNum <= 0) return
+    if (!root || scaleNum <= 0) return
     const { width, height } = outputSize(root, scaleNum, 'mp4')
     let alive = true
     setVideoChecked(false)
     void supportedVideoFormats(width, height).then(f => { if (alive) { setVideoOk(f); setVideoChecked(true) } })
     return () => { alive = false }
-  }, [exportModalOpen, currentRootRef, scaleNum])
+  }, [currentRootRef, scaleNum])
+
+  // Si el navegador no puede codificar el formato pedido, se ofrece otro que sí.
+  useEffect(() => {
+    if (videoChecked && format !== 'gif' && !videoOk.includes(format)) setFormat(videoOk[0] ?? 'gif')
+  }, [videoChecked, videoOk, format])
 
   useEffect(() => {
     const el = dialogRef.current
     if (!el) return
-    el.showModal()
+    if (!el.open) el.showModal()
     const onCancel = (e: Event): void => {
       if (status === 'exporting') { e.preventDefault(); return }
       closeExportModal()
@@ -73,9 +71,7 @@ export default function ExportModal(): React.ReactElement | null {
       el.removeEventListener('cancel', onCancel)
       el.removeEventListener('click',  onClick)
     }
-  }, [exportModalOpen, closeExportModal, status])
-
-  if (!exportModalOpen) return null
+  }, [closeExportModal, status])
 
   const durationMs = Math.round((Number.parseFloat(durationS) || 0) * 1000)
   const fpsNum     = Math.round(Number.parseFloat(fps) || 0)
@@ -116,7 +112,7 @@ export default function ExportModal(): React.ReactElement | null {
   return (
     <dialog ref={dialogRef} className="modal-overlay">
       <div className="modal-box gif-modal-box">
-        <div className="gif-modal-title">Exportar animación</div>
+        <div className="gif-modal-title">Exportar GIF o video</div>
 
         {!loop.hasAnimation && (
           <div className="gif-modal-warning">
@@ -153,12 +149,12 @@ export default function ExportModal(): React.ReactElement | null {
               disabled={isExporting} onChange={e => setDurationS(e.target.value)} />
           </div>
           <div className="gif-field">
-            <label htmlFor="exp-fps">FPS</label>
+            <label htmlFor="exp-fps">Cuadros/s</label>
             <input id="exp-fps" type="number" min="1" max="60" step="1" value={fps}
               disabled={isExporting} onChange={e => setFps(e.target.value)} />
           </div>
           <div className="gif-field">
-            <label htmlFor="exp-scale">Calidad (×)</label>
+            <label htmlFor="exp-scale">Escala (×)</label>
             <input id="exp-scale" type="number" min="0.5" max="4" step="0.5" value={scale}
               disabled={isExporting} onChange={e => setScale(e.target.value)} />
           </div>
@@ -175,11 +171,11 @@ export default function ExportModal(): React.ReactElement | null {
         <div className="gif-hint">
           {validInput
             ? <>
-                Bucle completo: {fmtSeconds(loop.durationMs)} s · {estFrames} frames.
+                Bucle completo: {fmtSeconds(loop.durationMs)} s · {estFrames} cuadros.
                 {cutsLoop && ' La duración no es múltiplo del bucle: el final saltará.'}
                 {format !== 'gif' && ' El video pesa mucho menos que el GIF y conserva todos los colores.'}
               </>
-            : 'Revisá los valores: duración y FPS mayores a 0, FPS ≤ 60 y calidad ≤ 4×.'}
+            : 'Revisa los valores: la duración debe ser mayor que 0, los cuadros por segundo entre 1 y 60, y la escala hasta 4×.'}
         </div>
 
         {isExporting && (

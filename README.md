@@ -19,9 +19,9 @@ estilo y descarga el mismo diagrama con las flechas en movimiento.
   - *Punto viajero*: un punto recorre la línea, como un mensaje que viaja.
 - **En secuencia**: las flechas se animan una tras otra, de izquierda a derecha,
   y el diagrama completo se ve un momento antes de repetir.
-- **Flecha por flecha**: haz clic en una línea del dibujo y anímala o cámbiale
-  el estilo desde el inspector.
-- **Reproducción**: pausa y recorre la animación con la línea de tiempo.
+- **Flecha por flecha**: elige una en la lista o haz clic en ella en el dibujo y
+  cámbiale el estilo desde el panel derecho.
+- **Reproducción**: al pausar aparece la línea de tiempo para ir a un instante.
 - **Exporta** el SVG animado (`<nombre>-animado.svg`), un GIF (con fondo
   transparente opcional) o un video WebM / MP4. La duración propuesta es un
   bucle completo, para que la repetición no dé saltos.
@@ -35,11 +35,11 @@ Todo ocurre en el navegador: el diagrama no se sube a ningún servidor.
 ## Cómo se usa
 
 1. En Excalidraw: *Exportar imagen → SVG*.
-2. En flow-sketch: **Abrir SVG**, arrástralo al lienzo o pégalo con Ctrl+V.
-3. **Animar flechas ▾** → elige estilo, velocidad y si va en secuencia →
+2. En flow-sketch: **Abrir**, arrástralo al lienzo o pégalo con Ctrl+V.
+3. En el panel derecho elige estilo, velocidad y si van una tras otra →
    **Animar N flechas**.
-4. **Descargar SVG** para usarlo en documentación, README o presentaciones, o
-   **Exportar animación** para GIF o video.
+4. **Exportar** → SVG animado para documentación o README, o GIF o video para
+   chats y presentaciones.
 
 Las animaciones son SMIL dentro del propio SVG: funcionan en un `<img>`, en
 GitHub y en los navegadores actuales, sin JavaScript.
@@ -67,7 +67,7 @@ Cada push a `main` ejecuta las pruebas, compila y publica en GitHub Pages
 | `src/utils/timing.ts` | Duración del bucle completo de la animación |
 | `src/utils/svgUtils.ts` | Lectura y limpieza del SVG, selección por clic |
 | `src/context/EditorContext.tsx` | Estado del editor, historial y autoguardado |
-| `src/components/` | Interfaz: barra superior, árbol, lienzo, inspector |
+| `src/components/` | Interfaz: barra superior, lista de flechas y capas, lienzo, inspector |
 
 ### Dependencias destacadas
 
